@@ -4,7 +4,16 @@ import type { DiffTarget, FileDiff, RepoId } from "@shared/domain";
 import { IconCode, IconLayoutColumns, IconLayoutRows, IconPhoto, IconX } from "@tabler/icons-react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useTheme } from "next-themes";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { basename, dirname, shortHash } from "@/lib/format";
@@ -96,9 +105,15 @@ export function DiffView({ repo, target }: { repo: RepoId; target: DiffTarget })
 
   // Selected line ids, for line-level staging. A new diff, or another view, starts afresh.
   const [selection, setSelection] = useState(EMPTY_SELECTION);
-  useEffect(() => setSelection(EMPTY_SELECTION), [model, textual, targetKey]);
-  const selectionRef = useRef(selection);
-  selectionRef.current = selection;
+  const [selectionOf, setSelectionOf] = useState({ model, textual, targetKey });
+  if (
+    selectionOf.model !== model ||
+    selectionOf.textual !== textual ||
+    selectionOf.targetKey !== targetKey
+  ) {
+    setSelectionOf({ model, textual, targetKey });
+    setSelection(EMPTY_SELECTION);
+  }
 
   // Up and down step through the files of the list this diff was opened from.
   const siblings = useSiblingFiles(repo, target);
@@ -106,31 +121,28 @@ export function DiffView({ repo, target }: { repo: RepoId; target: DiffTarget })
     const next = stepTarget(siblings.files, siblings.source, target, by);
     if (next) useRepoUiStore.getState().openDiff(repo, next);
   };
-  const stepRef = useRef(step);
-  stepRef.current = step;
 
   // Every repository tab stays mounted; only the visible one's diff takes keys.
   const rootRef = useRef<HTMLDivElement>(null);
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (isTextEntry(e.target) || rootRef.current?.closest("[hidden]")) return;
+    if (e.key === "Escape") {
+      if (selection.size > 0) setSelection(EMPTY_SELECTION);
+      else close();
+    } else if (
+      (e.key === "ArrowDown" || e.key === "ArrowUp") &&
+      !e.defaultPrevented &&
+      !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) &&
+      !ownsArrows(e.target)
+    ) {
+      e.preventDefault();
+      step(e.key === "ArrowDown" ? 1 : -1);
+    }
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (isTextEntry(e.target) || rootRef.current?.closest("[hidden]")) return;
-      if (e.key === "Escape") {
-        if (selectionRef.current.size > 0) setSelection(EMPTY_SELECTION);
-        else close();
-      } else if (
-        (e.key === "ArrowDown" || e.key === "ArrowUp") &&
-        !e.defaultPrevented &&
-        !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) &&
-        !ownsArrows(e.target)
-      ) {
-        e.preventDefault();
-        stepRef.current(e.key === "ArrowDown" ? 1 : -1);
-      }
-    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repo]);
+  }, []);
 
   // Staging and discarding wait while another operation runs, and until the diff they act on is
   // up to date: a patch built from an outdated diff could apply to the wrong lines.

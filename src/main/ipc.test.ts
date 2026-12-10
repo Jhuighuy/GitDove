@@ -183,7 +183,7 @@ type AnyHandler = (
 /** Calls a handler as the renderer with `webContents.id` 1. */
 const asCaller = (method: string, args: unknown[]) =>
   (handlers as unknown as Record<string, AnyHandler>)[method]!(...args).pipe(
-    Effect.provideService(Caller, { webContents: { id: 1 } as WebContents }),
+    Effect.provideService(Caller, { webContents: { id: 1 } as unknown as WebContents }),
   );
 const call = (method: string, ...args: unknown[]) => runtime.runPromise(asCaller(method, args));
 const callExit = (method: string, ...args: unknown[]) =>

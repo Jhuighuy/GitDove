@@ -8,7 +8,7 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -394,8 +394,8 @@ function CommitBox({
   }, [repo, focusToken]);
 
   // Prefill the previous message when amending.
-  useEffect(() => {
-    if (!draft.amend || draft.summary || draft.description) return;
+  const prefill = useEffectEvent(() => {
+    if (draft.summary || draft.description) return;
     api("repo.lastCommitMessage", repo).then(
       (msg) => {
         // Keep what the user typed (or unchecked) while the message was loading.
@@ -408,7 +408,9 @@ function CommitBox({
       // Without a previous message (e.g. no commits yet) the user types one.
       () => {},
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => {
+    if (draft.amend) prefill();
   }, [draft.amend]);
 
   const setAmend = (amend: boolean) => {
