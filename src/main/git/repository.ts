@@ -955,6 +955,7 @@ export class Repository {
       "log",
       "--exclude=refs/stash",
       "--exclude=refs/notes/*",
+      `--exclude=${STASH_BACKUP}*`,
       "--all",
       "--format=%H",
       "-n",
@@ -1802,22 +1803,32 @@ export class Repository {
         const restack = entries.slice(0, at + 1).toReversed();
         const store = (commit: string, msg: string) =>
           this.run(["stash", "store", "-m", msg, commit]);
+        // Until the stashes are back in the list, refs keep their commits from `gc` and name them
+        // should the rename stop halfway (e.g. a lost connection).
+        const commits = [...new Set(restack.map((e) => e.commit))];
+        const backups = (verb: "update" | "delete") =>
+          this.run(["update-ref", "--stdin"], {
+            stdin: commits.map((c) => `${verb} ${STASH_BACKUP}${c} ${c}\n`).join(""),
+          });
         // Once the entries are dropped, they must be stored back: a cancel waits for that.
         yield* Effect.uninterruptible(
           Effect.gen({ self: this }, function* () {
+            yield* backups("update");
             // `reflog delete` would keep a ref with no entries, and storing its commit again
             // would add none: dropping every entry deletes the ref, as `stash drop` does.
-            yield* restack.length === entries.length
-              ? this.run(["update-ref", "-d", "refs/stash"])
-              : // From the bottom up, so that every index still names its entry, however git
-                // applies them.
-                this.run([
-                  "reflog",
-                  "delete",
-                  "--updateref",
-                  "--rewrite",
-                  ...restack.map((_, i) => `refs/stash@{${at - i}}`),
-                ]);
+            yield* (
+              restack.length === entries.length
+                ? this.run(["update-ref", "-d", "refs/stash"])
+                : // From the bottom up, so that every index still names its entry, however git
+                  // applies them.
+                  this.run([
+                    "reflog",
+                    "delete",
+                    "--updateref",
+                    "--rewrite",
+                    ...restack.map((_, i) => `refs/stash@{${at - i}}`),
+                  ])
+            ).pipe(Effect.mapError((error) => withLostStashes(error, commits)));
             for (const [i, e] of restack.entries()) {
               const msg = i === 0 ? renamedStashMessage(e.subject, description) : e.subject;
               // Should a store fail, the rest go back with their own messages. Those that cannot
@@ -1833,13 +1844,14 @@ export class Repository {
                       );
                       if (failed) lost.push(r.commit);
                     }
-                    return yield* Effect.fail(
-                      lost.length > 0 ? withLostStashes(error, lost) : error,
-                    );
+                    if (lost.length > 0) return yield* Effect.fail(withLostStashes(error, lost));
+                    yield* backups("delete").pipe(Effect.ignore);
+                    return yield* Effect.fail(error);
                   }),
                 ),
               );
             }
+            yield* backups("delete").pipe(Effect.ignore);
           }),
         );
       }),
@@ -2145,11 +2157,15 @@ const listed = (c: ChangedFiles) => ({
 
 const lines = (s: string) => s.split("\n").filter(Boolean);
 
-/** `error`, telling which stash commits are out of the list and how to store them back. */
+/** Where a stash rename keeps the commits it restacks until they are back in the stash list. */
+const STASH_BACKUP = "refs/gitdove/stash-backup/";
+
+/** `error`, telling which stash commits may be out of the list and how to store them back. */
 const withLostStashes = (error: GitError, commits: readonly string[]): GitError => {
   const message =
-    `${error.message}\nThese stashes could not be stored back: ` +
-    `${commits.join(" ")}. Store each with \`git stash store <commit>\`, oldest first.`;
+    `${error.message}\nThese stashes may be missing from the stash list: ${commits.join(" ")}. ` +
+    `Each is kept as ${STASH_BACKUP}<commit>: store it back with \`git stash store <commit>\`, ` +
+    `oldest first, then delete that ref.`;
   const { stderr } = error;
   return error._tag === "CommandError"
     ? new CommandError({ message, command: error.command, exitCode: error.exitCode, stderr })

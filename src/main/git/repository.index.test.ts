@@ -113,23 +113,55 @@ describe.skipIf(noShell).each(targets)("Repository index and diffs on %s", (host
     expect(await sh("git stash list --format=%gs")).toBe("again\nOn main: older");
   });
 
-  it("names the stashes a failed rename could not store back", async () => {
-    for (const n of ["a", "b"]) {
-      await sh(`echo ${n} > f.txt`);
-      await run(t.repo.stash(n, false));
-    }
-    const commits = (await sh("git stash list --format=%H")).split("\n");
-    // Every ref update after the drop fails.
-    await sh(
-      `printf '#!/bin/sh\\ncat >/dev/null\\n[ "$1" = prepared ] || exit 0\\n` +
-        `if [ -f pass ]; then rm pass; exit 0; fi\\nexit 1\\n' ` +
-        `> .git/hooks/reference-transaction && chmod +x .git/hooks/reference-transaction && touch pass`,
-    );
-    const error = await fails(t.repo.stashRename("renamed", 1));
-    expect(error._tag).toBe("CommandError");
-    expect(error.message).toContain(`could not be stored back: ${commits[1]} ${commits[0]}.`);
-    await sh("rm .git/hooks/reference-transaction");
-    expect(await sh("git stash list")).toBe("");
+  describe("when a rename stops halfway", () => {
+    /** Makes every ref update after the first `passes` fail. */
+    const failRefUpdates = (passes: number) =>
+      sh(
+        `printf '#!/bin/sh\\ncat >/dev/null\\n[ "$1" = prepared ] || exit 0\\n` +
+          `n=$(cat passes); echo $((n - 1)) > passes; [ "$n" -gt 0 ]\\n' ` +
+          `> .git/hooks/reference-transaction && chmod +x .git/hooks/reference-transaction && ` +
+          `echo ${passes} > passes`,
+      );
+    const stashes = async () => {
+      for (const n of ["a", "b"]) {
+        await sh(`echo ${n} > f.txt`);
+        await run(t.repo.stash(n, false));
+      }
+      // Oldest first, the order to store them back in.
+      return (await sh("git stash list --format=%H")).split("\n").toReversed();
+    };
+    const backups = () => sh("git for-each-ref --format='%(objectname)' refs/gitdove/stash-backup");
+
+    it("keeps and names the stashes it could not store back", async () => {
+      const commits = await stashes();
+      await failRefUpdates(2); // the backup and the drop
+      const error = await fails(t.repo.stashRename("renamed", 1));
+      expect(error._tag).toBe("CommandError");
+      expect(error.message).toContain(`missing from the stash list: ${commits.join(" ")}.`);
+      await sh("rm .git/hooks/reference-transaction");
+      expect(await sh("git stash list")).toBe("");
+      // They outlive gc, and go back as the error says.
+      await sh("git gc -q --prune=now");
+      expect((await backups()).split("\n").toSorted()).toEqual(commits.toSorted());
+      for (const c of commits) await sh(`git stash store -m restored ${c}`);
+      expect(await sh("git stash list --format=%H")).toBe(commits.toReversed().join("\n"));
+    });
+
+    it("names every stash it was to drop when the drop fails", async () => {
+      // As when the connection is lost after the drop, before its result arrives.
+      const commits = await stashes();
+      await failRefUpdates(1); // the backup
+      const error = await fails(t.repo.stashRename("renamed", 1));
+      expect(error.message).toContain(`missing from the stash list: ${commits.join(" ")}.`);
+      expect((await backups()).split("\n").toSorted()).toEqual(commits.toSorted());
+    });
+
+    it("leaves no backup once every stash is back", async () => {
+      await stashes();
+      await run(t.repo.stashRename("renamed", 1));
+      expect(await sh("git stash list --format=%gs")).toBe("On main: b\nOn main: renamed");
+      expect(await backups()).toBe("");
+    });
   });
 
   it("treats paths as names, never as patterns", async () => {
