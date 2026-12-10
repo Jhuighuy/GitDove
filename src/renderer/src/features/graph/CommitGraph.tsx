@@ -181,7 +181,11 @@ export const CommitGraph = memo(function CommitGraph({ repo }: { repo: RepoId })
   const offset = changes > 0 ? 1 : 0;
   const total = (info?.count ?? 0) + offset;
   const headHash = repoInfo?.head.hash ?? null;
-  const stashes = useMemo(() => new Set(refsData?.stashes.map((s) => s.hash) ?? []), [refsData]);
+  // A stash is named by its message in the stash list, which a rename changes, not its commit's.
+  const stashes = useMemo(
+    () => new Map(refsData?.stashes.map((s) => [s.hash, s.message]) ?? []),
+    [refsData],
+  );
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
@@ -591,7 +595,7 @@ export const CommitGraph = memo(function CommitGraph({ repo }: { repo: RepoId })
         refs={refsByHash.get(row.hash) ?? EMPTY_REFS}
         clipped={clipped}
         isHead={row.hash === headHash}
-        isStash={stashes.has(row.hash)}
+        stash={stashes.get(row.hash)}
         wipLane={wipLaneAt(index)}
         wipColor={wip?.color ?? 0}
         index={index}
@@ -830,7 +834,8 @@ interface CommitRowProps {
   /** The graph column cuts off rows on screen. */
   readonly clipped: boolean;
   readonly isHead: boolean;
-  readonly isStash: boolean;
+  /** For a stash, its message. */
+  readonly stash: string | undefined;
   /** The WIP line's column, if it runs through this row (see `GraphCell`), and its color. */
   readonly wipLane: number | null;
   readonly wipColor: number;
@@ -874,7 +879,7 @@ const CommitRow = memo(function CommitRow(p: CommitRowProps) {
         <GraphCell
           row={row}
           isHead={p.isHead}
-          isStash={p.isStash}
+          isStash={p.stash !== undefined}
           wipLane={p.wipLane}
           wipColor={p.wipColor}
           refLine={hasPills}
@@ -883,11 +888,11 @@ const CommitRow = memo(function CommitRow(p: CommitRowProps) {
       <div
         className={cn(
           "min-w-0 flex-1 truncate px-2",
-          p.isStash && "text-muted-foreground italic",
+          p.stash !== undefined && "text-muted-foreground italic",
           p.isHead && "font-medium",
         )}
       >
-        {row.subject}
+        {p.stash ?? row.subject}
       </div>
       <div className="flex w-(--col-author) shrink-0 items-center gap-1.5 overflow-hidden px-2">
         <Avatar name={row.authorName} email={row.authorEmail} providers={p.avatarProviders} />

@@ -129,7 +129,7 @@ const clean: WorkingStatus = { staged: [], unstaged: [], conflicted: [], truncat
 const change = { path: "a.txt", kind: "modified" };
 const snapshot: RefsSnapshot = {
   refs: [ref("refs/heads/main", "c0", { isHead: true }), ref("refs/heads/feature", "c2")],
-  stashes: [{ index: 0, name: "stash@{0}", hash: "c3", message: "WIP", time: 0 }],
+  stashes: [{ index: 0, name: "stash@{0}", hash: "c3", message: "Commit 3", time: 0 }],
   remotes: [],
   worktrees: [],
   submodules: [],
@@ -237,6 +237,13 @@ it("lists commits with their refs, author, date and short hash", async () => {
   expect(mocks.api).toContainEqual(["repo.graphRows", 1, 0, 5]);
 });
 
+it("names a stash by its message in the stash list, which a rename changes", async () => {
+  mocks.refs = { ...snapshot, stashes: [{ ...snapshot.stashes[0]!, message: "On main: parked" }] };
+  await render();
+  expect(rowOf("On main: parked").querySelector(".italic")?.textContent).toBe("On main: parked");
+  expect(container.textContent).not.toContain("Commit 3");
+});
+
 it("shows a WIP row above HEAD when there are changes", async () => {
   mocks.status = { ...clean, unstaged: [change], staged: [change] };
   await render();
@@ -333,7 +340,13 @@ it("opens a commit menu that selects the commit", async () => {
 it("opens stash actions on a stash commit", async () => {
   await render();
   await mouse(rowOf("Commit 3"), "contextmenu");
-  expect(menuItems()).toEqual(["Apply stash", "Pop stash", "Create branch here…", "Delete stash"]);
+  expect(menuItems()).toEqual([
+    "Apply stash",
+    "Pop stash",
+    "Create branch here…",
+    "Rename stash…",
+    "Delete stash",
+  ]);
 });
 
 it("scrolls to a commit revealed elsewhere", async () => {

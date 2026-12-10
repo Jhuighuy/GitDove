@@ -238,6 +238,8 @@ it("names stashes and copies the hash", async () => {
   await act(async () => new Promise((r) => setTimeout(r, 0)));
   expect(text()).toContain("stash@{0}");
   expect(text()).not.toContain("commit:");
+  // By its message in the stash list, which a rename changes, not its commit's.
+  expect(container.querySelector("h2")?.textContent).toBe("wip");
   await act(async () => container.querySelector<HTMLElement>('[title="Copy SHA"]')!.click());
   expect(mocks.copy).toHaveBeenCalledWith(HASH, "Commit SHA copied");
   expect(container.querySelector('[title="Copy SHA"]')?.textContent).toBe("0123456");
