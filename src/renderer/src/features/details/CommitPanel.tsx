@@ -35,10 +35,10 @@ export function CommitPanel({ repo, hash }: { repo: RepoId; hash: string }) {
   const avatarProviders = useAvatarProviders(repo);
   const diff = useRepoUiStore((s) => s.byRepo[repo]?.diff ?? null);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const stash = refs?.stashes.find((s) => s.hash === hash);
   // (A commit that is not found has null details.)
   const stale = data != null && data.hash !== hash;
   const shown = data?.hash ?? hash;
+  const stash = refs?.stashes.find((s) => s.hash === shown);
   const onOpen = useCallback(
     (f: FileChange) =>
       useRepoUiStore.getState().openDiff(repo, fileTarget({ kind: "commit", hash: shown }, f)),
@@ -102,7 +102,8 @@ export function CommitPanel({ repo, hash }: { repo: RepoId; hash: string }) {
 
       <div className="max-h-[45%] shrink-0 overflow-y-auto border-b px-3 py-3">
         <h2 className="text-[14px] leading-snug font-semibold break-words select-text">
-          <LinkedText repo={repo} text={data.subject} />
+          {/* A stash is named by its message in the stash list, which a rename changes. */}
+          <LinkedText repo={repo} text={stash?.message ?? data.subject} />
         </h2>
         {data.body && (
           <pre className="text-muted-foreground mt-2 font-sans text-[12px] leading-relaxed break-words whitespace-pre-wrap select-text">

@@ -194,7 +194,13 @@ it("stages or stashes everything from the WIP row", async () => {
 it("offers stash actions on stash commits", async () => {
   const stash: Stash = { index: 2, name: "stash@{2}", hash: HASH, message: "WIP", time: 0 };
   const target: MenuTarget = { kind: "commit", row, refs: [] };
-  const labels = ["Apply stash", "Pop stash", "Create branch here…", "Delete stash"];
+  const labels = [
+    "Apply stash",
+    "Pop stash",
+    "Create branch here…",
+    "Rename stash…",
+    "Delete stash",
+  ];
   for (const label of labels) {
     await open(target, [stash]);
     expect(items()).toEqual(labels);
@@ -205,6 +211,7 @@ it("offers stash actions on stash commits", async () => {
     ["applyStash", stash],
     ["pop", stash],
     ["stashBranch", stash],
+    ["renameStash", stash],
     ["dropStash", stash],
   ]);
 });

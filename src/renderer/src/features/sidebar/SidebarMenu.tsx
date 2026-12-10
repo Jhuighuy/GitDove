@@ -412,6 +412,9 @@ export function SidebarMenu({ repo, target, vis }: Props) {
           <WriteMenuItem repo={repo} onClick={() => void commands.stashBranch(repo, s)}>
             Create branch here…
           </WriteMenuItem>
+          <WriteMenuItem repo={repo} onClick={() => void commands.renameStash(repo, s)}>
+            Rename stash…
+          </WriteMenuItem>
           <Sep />
           <WriteMenuItem
             repo={repo}

@@ -188,6 +188,7 @@ const argSchemas = {
   "repo.stashApply": repoArgs(Index, Schema.optional(Str)),
   "repo.stashDrop": repoArgs(Index, Schema.optional(Str)),
   "repo.stashBranch": repoArgs(Str, Index, Schema.optional(Str)),
+  "repo.stashRename": repoArgs(Str, Index, Schema.optional(Str)),
   "repo.fetch": repoArgs(Schema.NullOr(Str)),
   "repo.pull": repoArgs(Schema.Literals(["ff-only", "merge", "rebase"])),
   "repo.push": repoArgs(Schema.Struct({ force: Bool, setUpstream: Bool })),
@@ -551,6 +552,8 @@ export const handlers: Handlers = {
   "repo.stashDrop": (id, index, hash) => withRepo(id, (r) => r.stashDrop(index, hash)),
   "repo.stashBranch": (id, name, index, hash) =>
     withRepo(id, (r) => r.stashBranch(name, index, hash)),
+  "repo.stashRename": (id, message, index, hash) =>
+    withRepo(id, (r) => r.stashRename(message, index, hash)),
 
   // Remotes --------------------------------------------------------------------------
   "repo.fetch": (id, remote) => withRepo(id, (r) => r.fetch(remote)),

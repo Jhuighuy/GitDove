@@ -16,7 +16,7 @@ import type {
   WipLane,
   WorkingStatus,
 } from "@shared/domain";
-import { repoDisplayName, repoIdOf } from "@shared/domain";
+import { renamedStashMessage, repoDisplayName, repoIdOf } from "@shared/domain";
 import { isContributorKey, isFilteredOut, isHidden, stashKey } from "@shared/visibility";
 import type { ResetMode } from "@shared/ipc";
 import { Deferred, Effect, Fiber, Semaphore } from "effect";
@@ -25,7 +25,7 @@ import {
   CommandError,
   InvalidInputError,
   NotARepositoryError,
-  type SshError,
+  SshError,
   StaleGraphError,
   WorktreeNeedsForceError,
 } from "../exec/errors";
@@ -955,6 +955,7 @@ export class Repository {
       "log",
       "--exclude=refs/stash",
       "--exclude=refs/notes/*",
+      `--exclude=${STASH_BACKUP}*`,
       "--all",
       "--format=%H",
       "-n",
@@ -1769,6 +1770,95 @@ export class Repository {
   }
 
   /**
+   * Gives the stash a new message and keeps its place in the list. Git cannot edit a stash
+   * message, and `stash store` adds on top: this drops the stash and those above it, then stores
+   * them back in order.
+   */
+  stashRename(message: string, index: number, hash?: string) {
+    return this.write(
+      Effect.gen({ self: this }, function* () {
+        const description = message.trim();
+        if (!description || /[\r\n]/.test(description)) {
+          return yield* Effect.fail(new InvalidInputError({ message: "Invalid stash message" }));
+        }
+        const entries = lines(yield* this.gitText(["stash", "list", "--format=%H%x00%gs"])).map(
+          (line) => {
+            const [commit = "", subject = ""] = line.split("\0");
+            return { commit, subject };
+          },
+        );
+        const at = yield* stashPosition(
+          entries.map((e) => e.commit),
+          index,
+          hash,
+        );
+        // Storing the commit the ref is at adds no entry: one would be lost.
+        if (entries.slice(0, at + 1).some((e, k) => e.commit === entries[k + 1]?.commit)) {
+          return yield* Effect.fail(
+            new InvalidInputError({
+              message: "Git cannot rename a stash next to an entry for the same commit",
+            }),
+          );
+        }
+        const restack = entries.slice(0, at + 1).toReversed();
+        const store = (commit: string, msg: string) =>
+          this.run(["stash", "store", "-m", msg, commit]);
+        // Until the stashes are back in the list, refs keep their commits from `gc` and name them
+        // should the rename stop halfway (e.g. a lost connection).
+        const commits = [...new Set(restack.map((e) => e.commit))];
+        const backups = (verb: "update" | "delete") =>
+          this.run(["update-ref", "--stdin"], {
+            stdin: commits.map((c) => `${verb} ${STASH_BACKUP}${c} ${c}\n`).join(""),
+          });
+        // Once the entries are dropped, they must be stored back: a cancel waits for that.
+        yield* Effect.uninterruptible(
+          Effect.gen({ self: this }, function* () {
+            yield* backups("update");
+            // `reflog delete` would keep a ref with no entries, and storing its commit again
+            // would add none: dropping every entry deletes the ref, as `stash drop` does.
+            yield* (
+              restack.length === entries.length
+                ? this.run(["update-ref", "-d", "refs/stash"])
+                : // From the bottom up, so that every index still names its entry, however git
+                  // applies them.
+                  this.run([
+                    "reflog",
+                    "delete",
+                    "--updateref",
+                    "--rewrite",
+                    ...restack.map((_, i) => `refs/stash@{${at - i}}`),
+                  ])
+            ).pipe(Effect.mapError((error) => withLostStashes(error, commits)));
+            for (const [i, e] of restack.entries()) {
+              const msg = i === 0 ? renamedStashMessage(e.subject, description) : e.subject;
+              // Should a store fail, the rest go back with their own messages. Those that cannot
+              // are named in the error, to be stored back by hand.
+              yield* store(e.commit, msg).pipe(
+                Effect.catch((error) =>
+                  Effect.gen(function* () {
+                    const lost: string[] = [];
+                    for (const r of restack.slice(i)) {
+                      const failed = yield* store(r.commit, r.subject).pipe(
+                        Effect.as(false),
+                        Effect.orElseSucceed(() => true),
+                      );
+                      if (failed) lost.push(r.commit);
+                    }
+                    if (lost.length > 0) return yield* Effect.fail(withLostStashes(error, lost));
+                    yield* backups("delete").pipe(Effect.ignore);
+                    return yield* Effect.fail(error);
+                  }),
+                ),
+              );
+            }
+            yield* backups("delete").pipe(Effect.ignore);
+          }),
+        );
+      }),
+    );
+  }
+
+  /**
    * Runs `git stash <args> stash@{n}` for the entry at `index`, or for the entry with `hash`
    * if given. Callers hold the write lock, so the entry cannot move in between.
    */
@@ -1777,16 +1867,14 @@ export class Repository {
     index: number,
     hash: string | undefined,
   ): Effect.Effect<void, GitError | InvalidInputError> {
-    if (!Number.isSafeInteger(index) || index < 0) {
-      return Effect.fail(new InvalidInputError({ message: `Invalid stash index: ${index}` }));
+    if (hash === undefined) {
+      return stashPosition(null, index, undefined).pipe(
+        Effect.andThen((at) => this.run(["stash", ...args, `stash@{${at}}`])),
+      );
     }
-    if (hash === undefined) return this.run(["stash", ...args, `stash@{${index}}`]);
     return Effect.gen({ self: this }, function* () {
       const hashes = lines(yield* this.gitText(["stash", "list", "--format=%H"]));
-      const at = hashes[index] === hash ? index : hashes.indexOf(hash);
-      if (at < 0) {
-        return yield* Effect.fail(new InvalidInputError({ message: "The stash no longer exists" }));
-      }
+      const at = yield* stashPosition(hashes, index, hash);
       yield* this.run(["stash", ...args, `stash@{${at}}`]);
     });
   }
@@ -2068,6 +2156,47 @@ const listed = (c: ChangedFiles) => ({
 });
 
 const lines = (s: string) => s.split("\n").filter(Boolean);
+
+/** Where a stash rename keeps the commits it restacks until they are back in the stash list. */
+const STASH_BACKUP = "refs/gitdove/stash-backup/";
+
+/** `error`, telling which stash commits may be out of the list and how to store them back. */
+const withLostStashes = (error: GitError, commits: readonly string[]): GitError => {
+  const message =
+    `${error.message}\nThese stashes may be missing from the stash list: ${commits.join(" ")}. ` +
+    `Each is kept as ${STASH_BACKUP}<commit>: store it back with \`git stash store <commit>\`, ` +
+    `oldest first, then delete that ref.`;
+  const { stderr } = error;
+  return error._tag === "CommandError"
+    ? new CommandError({ message, command: error.command, exitCode: error.exitCode, stderr })
+    : new SshError({ message, host: error.host, mayHaveRun: error.mayHaveRun, stderr });
+};
+
+/**
+ * Where the stash at `index`, or the one with `hash` if given, is in `hashes` (the stash list,
+ * when read). Fails if the index is invalid, or if the stash is not in the list.
+ */
+const stashPosition = (
+  hashes: readonly string[] | null,
+  index: number,
+  hash: string | undefined,
+): Effect.Effect<number, InvalidInputError> => {
+  if (!Number.isSafeInteger(index) || index < 0) {
+    return Effect.fail(new InvalidInputError({ message: `Invalid stash index: ${index}` }));
+  }
+  if (hashes === null) return Effect.succeed(index);
+  const at =
+    hash === undefined
+      ? index < hashes.length
+        ? index
+        : -1
+      : hashes[index] === hash
+        ? index
+        : hashes.indexOf(hash);
+  return at < 0
+    ? Effect.fail(new InvalidInputError({ message: "The stash no longer exists" }))
+    : Effect.succeed(at);
+};
 
 /** Like `s.replace(/\n+$/, "")`, without the regex backtracking on interior newlines. */
 const trimTrailingNewlines = (s: string): string => {

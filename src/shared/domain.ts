@@ -100,6 +100,18 @@ export interface Stash {
   readonly time: number;
 }
 
+/** Git's prefix of a stash message: `On <branch>: ` with a message, `WIP on <branch>: ` without. */
+const STASH_PREFIX = /^(?:WIP on|On) ([^:]*): /;
+
+/** A stash message without git's branch prefix: the part a user names it by. */
+export const stashDescription = (message: string): string => message.replace(STASH_PREFIX, "");
+
+/** The message of a stash renamed to `description`, made on the branch its `message` names. */
+export const renamedStashMessage = (message: string, description: string): string => {
+  const branch = STASH_PREFIX.exec(message)?.[1];
+  return branch === undefined ? description : `On ${branch}: ${description}`;
+};
+
 export interface Remote {
   readonly name: string;
   readonly fetchUrl: string;

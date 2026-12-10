@@ -94,6 +94,9 @@ export function CommitContextMenu({
         <WriteMenuItem repo={repo} onClick={() => void commands.stashBranch(repo, stash)}>
           Create branch here…
         </WriteMenuItem>
+        <WriteMenuItem repo={repo} onClick={() => void commands.renameStash(repo, stash)}>
+          Rename stash…
+        </WriteMenuItem>
         <ContextMenuSeparator />
         <WriteMenuItem
           repo={repo}
