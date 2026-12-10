@@ -96,6 +96,42 @@ describe.skipIf(noShell).each(targets)("Repository index and diffs on %s", (host
     expect((await run(t.repo.refs())).stashes.map((s) => s.message)).toEqual(["On main: renamed"]);
   });
 
+  it("refuses to rename a stash next to an entry for the same commit", async () => {
+    await sh("echo a > f.txt");
+    await run(t.repo.stash("a", false));
+    await sh("echo b > f.txt");
+    await run(t.repo.stash("b", false));
+    // [a again, b, a]: renaming the older "a" stores the three back, none next to its twin.
+    await sh("git stash store -m again $(git rev-parse 'stash@{1}')");
+    await run(t.repo.stashRename("older", 2));
+    expect(await sh("git stash list --format=%gs")).toBe("again\nOn main: b\nOn main: older");
+    // [again, older]: git would add no entry when storing either back.
+    await run(t.repo.stashDrop(1));
+    for (const index of [0, 1]) {
+      expect((await fails(t.repo.stashRename("x", index)))._tag).toBe("InvalidInputError");
+    }
+    expect(await sh("git stash list --format=%gs")).toBe("again\nOn main: older");
+  });
+
+  it("names the stashes a failed rename could not store back", async () => {
+    for (const n of ["a", "b"]) {
+      await sh(`echo ${n} > f.txt`);
+      await run(t.repo.stash(n, false));
+    }
+    const commits = (await sh("git stash list --format=%H")).split("\n");
+    // Every ref update after the drop fails.
+    await sh(
+      `printf '#!/bin/sh\\ncat >/dev/null\\n[ "$1" = prepared ] || exit 0\\n` +
+        `if [ -f pass ]; then rm pass; exit 0; fi\\nexit 1\\n' ` +
+        `> .git/hooks/reference-transaction && chmod +x .git/hooks/reference-transaction && touch pass`,
+    );
+    const error = await fails(t.repo.stashRename("renamed", 1));
+    expect(error._tag).toBe("CommandError");
+    expect(error.message).toContain(`could not be stored back: ${commits[1]} ${commits[0]}.`);
+    await sh("rm .git/hooks/reference-transaction");
+    expect(await sh("git stash list")).toBe("");
+  });
+
   it("treats paths as names, never as patterns", async () => {
     await sh(
       "mkdir pages && echo a > 'pages/[id].tsx' && echo b > pages/i.tsx && echo z > z && " +

@@ -25,7 +25,7 @@ import {
   CommandError,
   InvalidInputError,
   NotARepositoryError,
-  type SshError,
+  SshError,
   StaleGraphError,
   WorktreeNeedsForceError,
 } from "../exec/errors";
@@ -1791,6 +1791,14 @@ export class Repository {
           index,
           hash,
         );
+        // Storing the commit the ref is at adds no entry: one would be lost.
+        if (entries.slice(0, at + 1).some((e, k) => e.commit === entries[k + 1]?.commit)) {
+          return yield* Effect.fail(
+            new InvalidInputError({
+              message: "Git cannot rename a stash next to an entry for the same commit",
+            }),
+          );
+        }
         const restack = entries.slice(0, at + 1).toReversed();
         const store = (commit: string, msg: string) =>
           this.run(["stash", "store", "-m", msg, commit]);
@@ -1812,12 +1820,23 @@ export class Repository {
                 ]);
             for (const [i, e] of restack.entries()) {
               const msg = i === 0 ? renamedStashMessage(e.subject, description) : e.subject;
-              // Should a store fail, the rest go back with their own messages: none is lost.
+              // Should a store fail, the rest go back with their own messages. Those that cannot
+              // are named in the error, to be stored back by hand.
               yield* store(e.commit, msg).pipe(
-                Effect.tapError(() =>
-                  Effect.forEach(restack.slice(i), (r) =>
-                    store(r.commit, r.subject).pipe(Effect.ignore),
-                  ),
+                Effect.catch((error) =>
+                  Effect.gen(function* () {
+                    const lost: string[] = [];
+                    for (const r of restack.slice(i)) {
+                      const failed = yield* store(r.commit, r.subject).pipe(
+                        Effect.as(false),
+                        Effect.orElseSucceed(() => true),
+                      );
+                      if (failed) lost.push(r.commit);
+                    }
+                    return yield* Effect.fail(
+                      lost.length > 0 ? withLostStashes(error, lost) : error,
+                    );
+                  }),
                 ),
               );
             }
@@ -2125,6 +2144,17 @@ const listed = (c: ChangedFiles) => ({
 });
 
 const lines = (s: string) => s.split("\n").filter(Boolean);
+
+/** `error`, telling which stash commits are out of the list and how to store them back. */
+const withLostStashes = (error: GitError, commits: readonly string[]): GitError => {
+  const message =
+    `${error.message}\nThese stashes could not be stored back: ` +
+    `${commits.join(" ")}. Store each with \`git stash store <commit>\`, oldest first.`;
+  const { stderr } = error;
+  return error._tag === "CommandError"
+    ? new CommandError({ message, command: error.command, exitCode: error.exitCode, stderr })
+    : new SshError({ message, host: error.host, mayHaveRun: error.mayHaveRun, stderr });
+};
 
 /**
  * Where the stash at `index`, or the one with `hash` if given, is in `hashes` (the stash list,

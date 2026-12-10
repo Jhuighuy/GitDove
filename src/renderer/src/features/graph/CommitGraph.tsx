@@ -182,10 +182,12 @@ export const CommitGraph = memo(function CommitGraph({ repo }: { repo: RepoId })
   const total = (info?.count ?? 0) + offset;
   const headHash = repoInfo?.head.hash ?? null;
   // A stash is named by its message in the stash list, which a rename changes, not its commit's.
-  const stashes = useMemo(
-    () => new Map(refsData?.stashes.map((s) => [s.hash, s.message]) ?? []),
-    [refsData],
-  );
+  // A commit stored twice is named by its newer entry, the one its menu and details act on.
+  const stashes = useMemo(() => {
+    const byHash = new Map<string, string>();
+    for (const s of refsData?.stashes ?? []) if (!byHash.has(s.hash)) byHash.set(s.hash, s.message);
+    return byHash;
+  }, [refsData]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({

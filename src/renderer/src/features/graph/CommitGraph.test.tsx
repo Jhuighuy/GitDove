@@ -238,10 +238,13 @@ it("lists commits with their refs, author, date and short hash", async () => {
 });
 
 it("names a stash by its message in the stash list, which a rename changes", async () => {
-  mocks.refs = { ...snapshot, stashes: [{ ...snapshot.stashes[0]!, message: "On main: parked" }] };
+  // A commit stored twice is named by its newer entry, as its menu and details are.
+  const parked = { ...snapshot.stashes[0]!, message: "On main: parked" };
+  mocks.refs = { ...snapshot, stashes: [parked, { ...parked, index: 1, message: "older" }] };
   await render();
   expect(rowOf("On main: parked").querySelector(".italic")?.textContent).toBe("On main: parked");
   expect(container.textContent).not.toContain("Commit 3");
+  expect(container.textContent).not.toContain("older");
 });
 
 it("shows a WIP row above HEAD when there are changes", async () => {
