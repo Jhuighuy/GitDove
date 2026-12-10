@@ -1792,27 +1792,37 @@ export class Repository {
           hash,
         );
         const restack = entries.slice(0, at + 1).toReversed();
-        // From the bottom up, so that every index still names its entry, however git applies them.
-        yield* this.run([
-          "reflog",
-          "delete",
-          "--updateref",
-          "--rewrite",
-          ...restack.map((_, i) => `refs/stash@{${at - i}}`),
-        ]);
         const store = (commit: string, msg: string) =>
           this.run(["stash", "store", "-m", msg, commit]);
-        for (const [i, e] of restack.entries()) {
-          const msg = i === 0 ? renamedStashMessage(e.subject, description) : e.subject;
-          // Should a store fail, the rest go back with their own messages: none is lost.
-          yield* store(e.commit, msg).pipe(
-            Effect.tapError(() =>
-              Effect.forEach(restack.slice(i), (r) =>
-                store(r.commit, r.subject).pipe(Effect.ignore),
-              ),
-            ),
-          );
-        }
+        // Once the entries are dropped, they must be stored back: a cancel waits for that.
+        yield* Effect.uninterruptible(
+          Effect.gen({ self: this }, function* () {
+            // `reflog delete` would keep a ref with no entries, and storing its commit again
+            // would add none: dropping every entry deletes the ref, as `stash drop` does.
+            yield* restack.length === entries.length
+              ? this.run(["update-ref", "-d", "refs/stash"])
+              : // From the bottom up, so that every index still names its entry, however git
+                // applies them.
+                this.run([
+                  "reflog",
+                  "delete",
+                  "--updateref",
+                  "--rewrite",
+                  ...restack.map((_, i) => `refs/stash@{${at - i}}`),
+                ]);
+            for (const [i, e] of restack.entries()) {
+              const msg = i === 0 ? renamedStashMessage(e.subject, description) : e.subject;
+              // Should a store fail, the rest go back with their own messages: none is lost.
+              yield* store(e.commit, msg).pipe(
+                Effect.tapError(() =>
+                  Effect.forEach(restack.slice(i), (r) =>
+                    store(r.commit, r.subject).pipe(Effect.ignore),
+                  ),
+                ),
+              );
+            }
+          }),
+        );
       }),
     );
   }

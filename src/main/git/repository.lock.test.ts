@@ -64,6 +64,27 @@ describe.skipIf(noShell).each(targets)("Repository write lock on %s", (hostId) =
       expect(await branchRef("after-cancel")).toBeDefined();
     });
 
+    it("stores the stashes a rename dropped back, even when it is cancelled", async () => {
+      for (const n of ["a", "b", "c"]) {
+        await sh(`echo ${n} > f.txt`);
+        await run(t.repo.stash(n, false));
+      }
+      // The first ref update after `armed` waits for `go`: the stash store after the drop.
+      await sh(
+        `printf '#!/bin/sh\\ncat >/dev/null\\n[ "$1" = committed ] && [ -f armed ] || exit 0\\n` +
+          `rm armed && touch store.started\\nwhile [ ! -f go ]; do sleep 0.05; done\\n' ` +
+          `> .git/hooks/reference-transaction && chmod +x .git/hooks/reference-transaction && touch armed`,
+      );
+      const rename = fails(t.repo.stashRename("renamed", 1));
+      await until(() => exists("store.started"));
+      await run(t.repo.cancel());
+      await sh("touch go");
+      expect((await rename)._tag).toBe("CancelledError");
+      expect(await sh("git stash list --format=%gs")).toBe(
+        "On main: c\nOn main: renamed\nOn main: a",
+      );
+    });
+
     it("cancels a commit whose hook does not return", async () => {
       await blockingHook("pre-commit");
       await sh("echo e > e.txt && git add e.txt");

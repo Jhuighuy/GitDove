@@ -88,6 +88,14 @@ describe.skipIf(noShell).each(targets)("Repository index and diffs on %s", (host
     expect(await sh("cat f.txt")).toBe("a");
   });
 
+  it("renames the only stash", async () => {
+    await sh("echo a > f.txt");
+    await run(t.repo.stash("only", false));
+    await run(t.repo.stashRename("renamed", 0));
+    expect(await sh("git stash list --format=%gs")).toBe("On main: renamed");
+    expect((await run(t.repo.refs())).stashes.map((s) => s.message)).toEqual(["On main: renamed"]);
+  });
+
   it("treats paths as names, never as patterns", async () => {
     await sh(
       "mkdir pages && echo a > 'pages/[id].tsx' && echo b > pages/i.tsx && echo z > z && " +
