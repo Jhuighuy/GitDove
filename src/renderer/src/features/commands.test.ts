@@ -447,6 +447,21 @@ it("creates a branch from a stash", async () => {
   expect(apiCalls("repo.stashBranch")).toEqual([[repo, "rescued", 1, "s1"]]);
 });
 
+it("renames a stash, starting from its message without the branch", async () => {
+  const stash = { index: 1, hash: "s1", message: "On main: fix login" };
+  mocks.prompt.mockResolvedValueOnce(null);
+  await commands.renameStash(repo, stash);
+  expect(mocks.prompt).toHaveBeenCalledWith(
+    expect.objectContaining({ title: "Rename stash@{1}", defaultValue: "fix login" }),
+  );
+  mocks.prompt.mockResolvedValueOnce({ value: "fix login " });
+  await commands.renameStash(repo, stash);
+  expect(methods()).toEqual([]);
+  mocks.prompt.mockResolvedValueOnce({ value: "fix signup" });
+  await commands.renameStash(repo, stash);
+  expect(apiCalls("repo.stashRename")).toEqual([[repo, "fix signup", 1, "s1"]]);
+});
+
 it("checks out refs of every kind", async () => {
   await commands.checkoutRef(repo, topic);
   expect(apiCalls("repo.checkout")).toEqual([[repo, "topic"]]);

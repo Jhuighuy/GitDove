@@ -2,7 +2,7 @@
  * User-facing repository commands, shared by the toolbar, menus and context menus.
  */
 import type { Ref, RefsSnapshot, RepoId, RepoInfo, RepoLocation, Stash } from "@shared/domain";
-import { repoLocationOf } from "@shared/domain";
+import { repoLocationOf, stashDescription } from "@shared/domain";
 import type { EditCommand, ResetMode } from "@shared/ipc";
 import { hashKey } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -204,6 +204,23 @@ export const commands = {
         () => api("repo.stashBranch", repo, r.value, stash.index, stash.hash),
         { status: `Creating ${r.value} from stash@{${stash.index}}…` },
       ),
+    );
+  },
+
+  /** Gives a stash a new message; it keeps its place in the list. */
+  renameStash: async (repo: RepoId, stash: StashRef & Pick<Stash, "message">) => {
+    if (refuseWhileBusy(repo, "Rename stash")) return;
+    const description = stashDescription(stash.message);
+    const r = await prompt({
+      title: `Rename stash@{${stash.index}}`,
+      label: "Message",
+      defaultValue: description,
+      confirmLabel: "Rename",
+      validate: (v) => (v.trim() ? null : "Enter a message"),
+    });
+    if (!r || r.value.trim() === description) return;
+    await runAction(repo, "Rename stash", () =>
+      api("repo.stashRename", repo, r.value, stash.index, stash.hash),
     );
   },
 

@@ -662,6 +662,7 @@ describe("registerIpc", () => {
       ["repo.revert", [id, ["a", 1]]],
       ["repo.findCommits", [id, 1, []]],
       ["repo.stashBranch", [id, "b", 0, 42]],
+      ["repo.stashRename", [id, "m", -1]],
       ["repo.setVisible", [id, "yes"]],
     ];
     services.getRepo = () => Effect.die("must not be called");

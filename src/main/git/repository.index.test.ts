@@ -55,6 +55,39 @@ describe.skipIf(noShell).each(targets)("Repository index and diffs on %s", (host
     expect((await run(t.repo.refs())).stashes).toEqual([]);
   });
 
+  it("renames a stash in place, on the branch it was made on", async () => {
+    for (const n of ["a", "b", "c"]) {
+      await sh(`echo ${n} > f.txt`);
+      await run(t.repo.stash(n === "b" ? null : `stash ${n}`, false));
+    }
+    const subjects = () => sh("git stash list --format=%gs");
+    const before = (await run(t.repo.refs())).stashes;
+    expect(await subjects()).toMatch(/^On main: stash c\nWIP on main: \w+ .*\nOn main: stash a$/);
+
+    await run(t.repo.stashRename(" renamed b ", 1));
+    await run(t.repo.stashRename("renamed a", 2, before[2]!.hash));
+    expect(await subjects()).toBe("On main: stash c\nOn main: renamed b\nOn main: renamed a");
+    const after = (await run(t.repo.refs())).stashes;
+    expect(after.map((s) => [s.hash, s.time])).toEqual(before.map((s) => [s.hash, s.time]));
+
+    // By hash, wherever another tool moved it; a gone stash is not mistaken for another.
+    await sh("echo d > f.txt && git stash -q");
+    await run(t.repo.stashRename("first", 0, before[0]!.hash));
+    expect(await subjects()).toMatch(/^WIP on main: .*\nOn main: first\nOn main: renamed b\n/);
+    await run(t.repo.stashDrop(1, before[0]!.hash));
+    expect((await fails(t.repo.stashRename("x", 1, before[0]!.hash)))._tag).toBe(
+      "InvalidInputError",
+    );
+    expect((await fails(t.repo.stashRename("x", 9)))._tag).toBe("InvalidInputError");
+    expect((await fails(t.repo.stashRename(" ", 0)))._tag).toBe("InvalidInputError");
+    expect((await fails(t.repo.stashRename("a\nb", 0)))._tag).toBe("InvalidInputError");
+    expect(await subjects()).toMatch(/^WIP on main: .*\nOn main: renamed b\nOn main: renamed a$/);
+
+    // The renamed stash is still a stash, with its changes.
+    await run(t.repo.stashPop(2));
+    expect(await sh("cat f.txt")).toBe("a");
+  });
+
   it("treats paths as names, never as patterns", async () => {
     await sh(
       "mkdir pages && echo a > 'pages/[id].tsx' && echo b > pages/i.tsx && echo z > z && " +

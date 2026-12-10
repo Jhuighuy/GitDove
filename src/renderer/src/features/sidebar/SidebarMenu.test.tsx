@@ -303,13 +303,20 @@ it("runs tag actions", async () => {
 it("runs stash actions", async () => {
   await render();
   const title = "stash@{0}: WIP on main";
-  for (const label of ["Apply stash", "Pop stash", "Create branch here…", "Delete stash"])
+  for (const label of [
+    "Apply stash",
+    "Pop stash",
+    "Create branch here…",
+    "Rename stash…",
+    "Delete stash",
+  ])
     await menu(row(title), label);
   expect(mocks.commands).toEqual([
     // By index and hash, so that a stash pushed meanwhile is not taken for this one.
     ["applyStash", stash],
     ["pop", stash],
     ["stashBranch", stash],
+    ["renameStash", stash],
     ["dropStash", stash],
   ]);
   await menu(row(title), "Hide from graph");

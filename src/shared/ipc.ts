@@ -177,6 +177,8 @@ export interface Api {
   "repo.stashDrop": (repo: RepoId, index: number, hash?: string) => void;
   /** Creates and checks out a branch at the stash's base commit, then pops the stash onto it. */
   "repo.stashBranch": (repo: RepoId, name: string, index: number, hash?: string) => void;
+  /** Gives a stash a new message (git keeps the branch it was made on), in the same place. */
+  "repo.stashRename": (repo: RepoId, message: string, index: number, hash?: string) => void;
 
   // Remotes
   "repo.fetch": (repo: RepoId, remote: string | null) => void;
